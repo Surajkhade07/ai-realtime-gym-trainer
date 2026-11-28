@@ -41,13 +41,25 @@ def main():
 
             if not api_key and hasattr(st, "secrets") and "GROQ_API_KEY" in st.secrets:
                 api_key = st.secrets["GROQ_API_KEY"]
-            
+
+            if not api_key:
+                raise ValueError(
+                    "GROQ_API_KEY is missing. Add it to your Streamlit secrets or environment variables."
+                )
+
             groq_client = Groq(api_key=api_key)
             llm_coach = LLMCoach(groq_client)
             tts = TextToSpeech()
             st.session_state.voice_pipeline = VoicePipeline(llm_coach, tts)
         except Exception as e:
             st.session_state.voice_pipeline = None
+            st.session_state.voice_pipeline_error = str(e)
+
+    if st.session_state.get("voice_pipeline_error"):
+        st.warning(
+            f"⚠️ AI Voice Coaching is disabled: {st.session_state.voice_pipeline_error}",
+            icon="🤖"
+        )
 
     workout_started = st.session_state.get("workout_started", False)
     
