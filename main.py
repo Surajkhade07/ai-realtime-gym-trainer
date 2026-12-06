@@ -16,7 +16,45 @@ from services.coaching.llm import LLMCoach
 from services.coaching.tts import TextToSpeech
 from services.coaching.voice_pipeline import VoicePipeline, autoplay_audio
 
-  
+
+def _get_secret(name: str) -> str:
+    """Read a value from environment variables first, then Streamlit secrets."""
+    value = os.environ.get(name, "")
+    if value:
+        return value
+    try:
+        return st.secrets[name]
+    except Exception:
+        return ""
+
+
+@st.cache_data(ttl=3600)
+def get_ice_servers():
+    """
+    Return ICE servers for WebRTC.
+    Uses Twilio's TURN service when credentials are available, so video can
+    connect through NAT (mobile data, most Wi-Fi). Falls back to STUN only.
+    """
+    fallback = [{"urls": ["stun:stun.l.google.com:19302"]}]
+
+    sid = _get_secret("TWILIO_ACCOUNT_SID")
+    token = _get_secret("TWILIO_AUTH_TOKEN")
+
+    if not sid or not token:
+        print("TURN setup skipped: TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN not set. Using STUN only.")
+        return fallback
+
+    try:
+        from twilio.rest import Client
+
+        client = Client(sid, token)
+        token_obj = client.tokens.create()
+        return token_obj.ice_servers
+    except Exception as e:
+        print(f"TURN setup failed, using STUN only: {e}")
+        return fallback
+
+
 def main():
     st.set_page_config(
         page_icon="🏋️‍♀️",
@@ -31,16 +69,13 @@ def main():
     init_db()
 
     if not render_login_wall():
-        return 
+        return
 
     initial_session_defaults()
 
     if "voice_pipeline" not in st.session_state:
         try:
-            api_key = os.environ.get("GROQ_API_KEY", "")
-
-            if not api_key and hasattr(st, "secrets") and "GROQ_API_KEY" in st.secrets:
-                api_key = st.secrets["GROQ_API_KEY"]
+            api_key = _get_secret("GROQ_API_KEY")
 
             if not api_key:
                 raise ValueError(
@@ -62,7 +97,7 @@ def main():
         )
 
     workout_started = st.session_state.get("workout_started", False)
-    
+
     with st.sidebar:
         st.title("🏋️ AI Gym Coach")
 
@@ -99,7 +134,7 @@ def main():
                         exercise=plan_exercise,
                         metrics={}
                     )
-                    
+
                     if result:
                         st.session_state.audio_to_play, st.session_state.coach_feedback = result
 
@@ -117,7 +152,7 @@ def main():
 
             if end_session_button:
                 st.session_state.workout_started = False
-                
+
                 if st.session_state.voice_pipeline:
                     result = st.session_state.voice_pipeline.process_event(
                         event="workout_completed",
@@ -179,7 +214,7 @@ def main():
 
     st.title("AI Real-time GYM Coach")
     st.markdown("#### Real-time pose detection with proactive AI voice coaching")
- 
+
     if st.session_state.get("audio_to_play"):
         autoplay_audio(st.session_state.audio_to_play)
 
@@ -213,7 +248,7 @@ def main():
             key="exercise-analysis",
             mode=WebRtcMode.SENDRECV,
             video_processor_factory=VideoProcessorClass,
-            rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
+            rtc_configuration={"iceServers": get_ice_servers()},
             media_stream_constraints={
                 "video": True,
                 "audio": False
@@ -266,4 +301,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
